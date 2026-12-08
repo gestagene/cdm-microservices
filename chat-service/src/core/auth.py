@@ -14,6 +14,7 @@ bearer = HTTPBearer(auto_error=False)
 class CurrentUser:
     id: uuid.UUID
     id_verified: bool
+    username: str
 
 def authenticate_token(token: str) -> tuple[CurrentUser, int]:
     try:
@@ -27,6 +28,7 @@ def authenticate_token(token: str) -> tuple[CurrentUser, int]:
         user = CurrentUser(
             id=uuid.UUID(payload["sub"]),
             id_verified=bool(payload.get("id_verified", False)),
+            username=str(payload.get("username", ""))
         )
 
         return user, int(payload["exp"])
@@ -52,6 +54,7 @@ async def get_current_user(
         return CurrentUser(
             id=uuid.UUID(payload["sub"]),
             id_verified=bool(payload.get("id_verified", False)),
+            username=str(payload.get("username", ""))
         )
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise InvalidTokenError() from exc
