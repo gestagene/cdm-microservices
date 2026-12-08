@@ -9,7 +9,11 @@ from src.listing.models import Listing, ListingMedia, Category
 from src.listing.storage import ImageStore
 from src.listing.schemas import ListingsOut
 from src.listing.mappers import to_summary
-from src.listing.exceptions import BadRequestError, ListingNotFoundError
+from src.listing.exceptions import (
+    BadRequestError,
+    ListingNotFoundError,
+    InvalidListingStatusError,
+)
 
 async def create_listing(
         session: AsyncSession,
@@ -108,3 +112,142 @@ async def get_active_listing(session: AsyncSession, listing_id: uuid.UUID) -> Li
     if listing is None:
         raise ListingNotFoundError()
     return listing
+
+# ---------- LISTING MANAGEMENT ----------
+
+async def get_owned_listing_for_update(
+    session: AsyncSession,
+    listing_id: uuid.UUID,
+    seller_id: uuid.UUID,
+) -> Listing:
+
+    statement = (
+        select(Listing)
+        .where(
+            Listing.id == listing_id,
+            Listing.seller_id == seller_id,
+        )
+        .options(selectinload(Listing.media))
+        .with_for_update()
+    )
+
+    listing = await session.scalar(statement)
+
+    if listing is None:
+        raise ListingNotFoundError()
+
+    return listing
+
+
+# ---------- EDIT LISTING ----------
+
+async def edit_listing(
+    session: AsyncSession,
+    listing_id: uuid.UUID,
+    seller_id: uuid.UUID,
+    data: dict,
+) -> Listing:
+
+    listing = await get_owned_listing_for_update(
+        session,
+        listing_id,
+        seller_id,
+    )
+
+    if listing.status != "active":
+        raise InvalidListingStatusError(
+            "Only active listings can be edited"
+        )
+
+    # Validate the category.
+
+    category = await session.scalar(
+        select(Category).where(
+            Category.slug == data["category"],
+            Category.is_active.is_(True),
+        )
+    )
+
+    if category is None:
+        raise BadRequestError("Unknown category")
+
+    # Update only permitted metadata.
+
+    listing.title = data["title"]
+    listing.description = data["description"]
+    listing.price = data["price"]
+    listing.category = data["category"]
+    listing.condition = data["condition"]
+
+    await session.flush()
+
+    return listing
+
+
+# ---------- MARK AS SOLD ----------
+
+async def mark_listing_as_sold(
+    session: AsyncSession,
+    listing_id: uuid.UUID,
+    seller_id: uuid.UUID,
+) -> Listing:
+
+    listing = await get_owned_listing_for_update(
+        session,
+        listing_id,
+        seller_id,
+    )
+
+    # Repeated requests are safe.
+
+    if listing.status == "sold":
+        return listing
+
+    if listing.status != "active":
+        raise InvalidListingStatusError(
+            "Only active listings can be marked as sold"
+        )
+
+    listing.status = "sold"
+
+    await session.flush()
+
+    return listing
+
+
+# ---------- SOFT DELETE LISTING ----------
+
+async def remove_listing(
+    session: AsyncSession,
+    listing_id: uuid.UUID,
+    seller_id: uuid.UUID,
+) -> None:
+
+    listing = await get_owned_listing_for_update(
+        session,
+        listing_id,
+        seller_id,
+    )
+
+    # Repeated deletion requests are safe.
+
+    if listing.status == "removed":
+        return
+
+    allowed_statuses = {
+        "active",
+        "sold",
+        "rejected",
+    }
+
+    if listing.status not in allowed_statuses:
+        raise InvalidListingStatusError(
+            "This listing cannot be deleted while it is being processed"
+        )
+
+    # Preserve the database record and media references.
+    # Permanent cleanup will be handled separately.
+
+    listing.status = "removed"
+
+    await session.flush()

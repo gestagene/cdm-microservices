@@ -31,6 +31,9 @@ class ListingCreate(BaseModel):
             raise ValueError("Description contains invalid characters")
         v = re.sub(r"\n{3,}", "\n\n", v.strip())
         return v or None
+class ListingEdit(ListingCreate):
+    """Validated replacement of editable listing metadata."""
+    pass
 
 class ListingMediaOut(BaseModel):
     position: int

@@ -1,105 +1,335 @@
-import uuid, asyncio
+import asyncio
+import uuid
+
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, UploadFile, Query, Depends
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Query,
+    Response,
+    UploadFile,
+)
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.core.auth import CurrentUser, get_current_user, require_verified
+from src.core.auth import (
+    CurrentUser,
+    get_current_user,
+    require_verified,
+)
+
 from src.core.db import get_db
-from src.listing.exceptions import ListingNotFoundError, ForbiddenError, ConflictError
-from src.listing.dependencies import get_image_store, read_images, listing_form
+
+from src.listing.exceptions import ForbiddenError
+
+from src.listing.dependencies import (
+    get_image_store,
+    read_images,
+    listing_form,
+)
+
 from src.listing.images import normalize_image
+
 from src.listing.models import Listing
-from src.listing.mappers import to_details, to_owner, to_summary
-from src.listing.schemas import ListingsOut, ListingOut, ListingOwnerOut, ListingCreate, ListingSummaryOut
-from src.listing.services import create_listing, list_active, get_active_listing
+
+from src.listing.mappers import (
+    to_details,
+    to_owner,
+    to_summary,
+)
+
+from src.listing.schemas import (
+    ListingsOut,
+    ListingOut,
+    ListingOwnerOut,
+    ListingCreate,
+    ListingEdit,
+    ListingSummaryOut,
+)
+
+from src.listing.services import (
+    create_listing,
+    list_active,
+    get_active_listing,
+    edit_listing,
+    mark_listing_as_sold,
+    remove_listing,
+)
+
 from src.listing.storage import ImageStore
-from src.moderation.services import moderate_listing 
+
+from src.moderation.services import moderate_listing
+
 
 router = APIRouter()
 
-@router.post("", response_model=ListingOwnerOut, status_code=202)
+
+# ---------- CREATE LISTING ----------
+
+@router.post(
+    "",
+    response_model=ListingOwnerOut,
+    status_code=202,
+)
 async def create_listing_route(
     background: BackgroundTasks,
-    data: Annotated[ListingCreate, Depends(listing_form)],
-    images: Annotated[list[UploadFile], File()],
-    session: Annotated[AsyncSession, Depends(get_db)],
-    user: Annotated[CurrentUser, Depends(require_verified)],
-    store: Annotated[ImageStore, Depends(get_image_store)],
+    data: Annotated[
+        ListingCreate,
+        Depends(listing_form),
+    ],
+    images: Annotated[
+        list[UploadFile],
+        File(),
+    ],
+    session: Annotated[
+        AsyncSession,
+        Depends(get_db),
+    ],
+    user: Annotated[
+        CurrentUser,
+        Depends(require_verified),
+    ],
+    store: Annotated[
+        ImageStore,
+        Depends(get_image_store),
+    ],
 ):
+
     if not user.id_verified:
-        raise ForbiddenError("Verify your student ID before posting")
+        raise ForbiddenError(
+            "Verify your student ID before posting"
+        )
 
     raw = await read_images(images)
-    processed = [await asyncio.to_thread(normalize_image, b) for b in raw]
 
-    listing = await create_listing(session, store, user.id, user.username, data.model_dump(), processed)
+    processed = [
+        await asyncio.to_thread(
+            normalize_image,
+            image,
+        )
+        for image in raw
+    ]
 
-    background.add_task(moderate_listing, listing.id)
-    
+    listing = await create_listing(
+        session,
+        store,
+        user.id,
+        user.username,
+        data.model_dump(),
+        processed,
+    )
+
+    background.add_task(
+        moderate_listing,
+        listing.id,
+    )
+
     return to_owner(listing, store)
 
-@router.get("", response_model=ListingsOut)
-async def feed(session: AsyncSession = Depends(get_db), store: ImageStore = Depends(get_image_store), limit: int = Query(20, ge=1, le=50), cursor: str | None = None):
-    return await list_active(session, store, limit, cursor)
 
-@router.get("/my-listings", response_model=list[ListingOwnerOut])
+# ---------- PUBLIC MARKETPLACE FEED ----------
+
+@router.get(
+    "",
+    response_model=ListingsOut,
+)
+async def feed(
+    session: AsyncSession = Depends(get_db),
+    store: ImageStore = Depends(get_image_store),
+    limit: int = Query(
+        20,
+        ge=1,
+        le=50,
+    ),
+    cursor: str | None = None,
+):
+
+    return await list_active(
+        session,
+        store,
+        limit,
+        cursor,
+    )
+
+
+# ---------- MY LISTINGS ----------
+
+@router.get(
+    "/my-listings",
+    response_model=list[ListingOwnerOut],
+)
 async def my_listings(
     session: AsyncSession = Depends(get_db),
     store: ImageStore = Depends(get_image_store),
-    user: CurrentUser = Depends(get_current_user)
+    user: CurrentUser = Depends(get_current_user),
 ):
+
     rows = await session.scalars(
         select(Listing)
-        .where(Listing.seller_id == user.id)
-        .order_by(Listing.created_at.desc())
-        .options(selectinload(Listing.media))
+        .where(
+            Listing.seller_id == user.id
+        )
+        .order_by(
+            Listing.created_at.desc()
+        )
+        .options(
+            selectinload(Listing.media)
+        )
     )
-    return [to_owner(r, store) for r in rows]
 
-@router.get("/{listing_id}", response_model=ListingOut)
+    return [
+        to_owner(listing, store)
+        for listing in rows
+    ]
+
+
+# ---------- PUBLIC LISTING DETAILS ----------
+
+@router.get(
+    "/{listing_id}",
+    response_model=ListingOut,
+)
 async def listing_detail(
     listing_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
     store: ImageStore = Depends(get_image_store),
 ):
-    return to_details(await get_active_listing(session, listing_id), store)
 
-@router.get("/{listing_id}/summary", response_model=ListingSummaryOut)
+    listing = await get_active_listing(
+        session,
+        listing_id,
+    )
+
+    return to_details(
+        listing,
+        store,
+    )
+
+
+# ---------- LISTING SUMMARY ----------
+
+@router.get(
+    "/{listing_id}/summary",
+    response_model=ListingSummaryOut,
+)
 async def listing_summary(
     listing_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
     store: ImageStore = Depends(get_image_store),
 ):
-    return to_summary(await get_active_listing(session, listing_id), store)
 
-@router.patch("/{listing_id}")
+    listing = await get_active_listing(
+        session,
+        listing_id,
+    )
+
+    return to_summary(
+        listing,
+        store,
+    )
+
+
+# ---------- EDIT LISTING ----------
+
+@router.patch(
+    "/{listing_id}/edit",
+    response_model=ListingOwnerOut,
+)
+async def edit_listing_route(
+    listing_id: uuid.UUID,
+    data: ListingEdit,
+    session: AsyncSession = Depends(get_db),
+    store: ImageStore = Depends(get_image_store),
+    user: CurrentUser = Depends(require_verified),
+):
+
+    try:
+        listing = await edit_listing(
+            session,
+            listing_id,
+            user.id,
+            data.model_dump(),
+        )
+
+        response = to_owner(
+            listing,
+            store,
+        )
+
+        await session.commit()
+
+        return response
+
+    except Exception:
+        await session.rollback()
+        raise
+
+
+# ---------- MARK AS SOLD ----------
+
+@router.patch(
+    "/{listing_id}",
+    response_model=ListingOwnerOut,
+)
 async def sold_listing(
     listing_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
-    user: CurrentUser = Depends(get_current_user)
+    store: ImageStore = Depends(get_image_store),
+    user: CurrentUser = Depends(get_current_user),
 ):
-    listing = await session.scalar(
-        select(Listing)
-        .where(Listing.id == listing_id, Listing.seller_id == user.id)
-    )
-    if listing is None:
-        raise ListingNotFoundError()
 
-    if listing.status == "sold":
-        return listing
+    try:
+        listing = await mark_listing_as_sold(
+            session,
+            listing_id,
+            user.id,
+        )
 
-    if listing.status != "active":
-        raise ConflictError("Only active listings can be marked as sold")
-    
-    listing.status = "sold"
+        response = to_owner(
+            listing,
+            store,
+        )
 
-    await session.commit()
-    await session.refresh(listing)
-    return listing
+        await session.commit()
 
-# TBA: Delete
-# On Delete -> Trash (soft delete) -> N days then delete permanently
+        return response
+
+    except Exception:
+        await session.rollback()
+        raise
+
+
+# ---------- DELETE LISTING ----------
+
+@router.delete(
+    "/{listing_id}",
+    status_code=204,
+    response_class=Response,
+)
+async def delete_listing_route(
+    listing_id: uuid.UUID,
+    session: AsyncSession = Depends(get_db),
+    user: CurrentUser = Depends(get_current_user),
+):
+
+    try:
+        await remove_listing(
+            session,
+            listing_id,
+            user.id,
+        )
+
+        await session.commit()
+
+        return Response(
+            status_code=204,
+        )
+
+    except Exception:
+        await session.rollback()
+        raise

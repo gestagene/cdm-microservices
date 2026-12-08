@@ -27,3 +27,7 @@ class FileSizeError(ContentTooLarge):
 class EmptyFileError(BadRequestError):
     code = "empty_file"
     message = "file can not be empty"
+
+class InvalidListingStatusError(ConflictError):
+    code = "invalid_listing_status"
+    message = "This action is not allowed for the current listing status."
