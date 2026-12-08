@@ -1,7 +1,7 @@
 import uuid
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from src.core.config import settings
 from src.chat.exceptions import NotFoundError, ServiceUnavailableError 
@@ -10,6 +10,16 @@ class ListingInfo(BaseModel):
     id: uuid.UUID
     title: str
     seller_id: uuid.UUID
+    seller_name: str
+    cover_url: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def pick_cover(cls, data):
+        images = data.get("images") or []
+        if images:
+            data = {**data, "cover_url": images[0].get("url")}   
+        return data
 
 async def fetch_listing(listing_id: uuid.UUID) -> ListingInfo:
     try:

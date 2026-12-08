@@ -12,6 +12,8 @@ class ConversationOut(BaseModel):
     listing_id: uuid.UUID
     listing_title: str
     other_user_id: uuid.UUID
+    other_user_name: str
+    listing_cover_url: str
     last_message: str | None
     last_message_at: datetime
 

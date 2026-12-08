@@ -58,7 +58,7 @@ async def start_conversation(
     db=Depends(get_firestore),
 ):
     listing = await fetch_listing(body.listing_id)
-    conv_id = await services.get_or_create_conversation(db, listing, user.id)
+    conv_id = await services.get_or_create_conversation(db, listing, user.id, user.username)
     snap = await db.collection("conversations").document(conv_id).get()
     return to_conversation(snap, user.id)
 

@@ -10,7 +10,7 @@ from src.chat.exceptions import BadRequestError, NotFoundError
 def conversation_id(listing_id: uuid.UUID, buyer_id: uuid.UUID) -> str:
     return f"{listing_id}_{buyer_id}"
 
-async def get_or_create_conversation(db, listing, buyer_id: uuid.UUID) -> str:
+async def get_or_create_conversation(db, listing, buyer_id: uuid.UUID, buyer_name: str) -> str:
     if buyer_id == listing.seller_id:
         raise BadRequestError("You can't message yourself")
 
@@ -20,8 +20,13 @@ async def get_or_create_conversation(db, listing, buyer_id: uuid.UUID) -> str:
     try:
         await db.collection("conversations").document(conv_id).create({
             "participants": [str(buyer_id), str(listing.seller_id)],
+             "participant_names": {
+                str(buyer_id): buyer_name,
+                str(listing.seller_name): listing.seller_name,
+            },
             "listing_id": str(listing.id),
             "listing_title": listing.title,
+            "listing_cover_url": listing.cover_url,
             "last_message": None,
             "last_message_at": now,
             "created_at": now,
