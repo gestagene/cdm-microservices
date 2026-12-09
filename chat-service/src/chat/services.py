@@ -22,7 +22,7 @@ async def get_or_create_conversation(db, listing, buyer_id: uuid.UUID, buyer_nam
             "participants": [str(buyer_id), str(listing.seller_id)],
              "participant_names": {
                 str(buyer_id): buyer_name,
-                str(listing.seller_name): listing.seller_name,
+                str(listing.seller_id): listing.seller_name,
             },
             "listing_id": str(listing.id),
             "listing_title": listing.title,
