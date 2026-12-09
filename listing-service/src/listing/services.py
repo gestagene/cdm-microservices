@@ -9,7 +9,7 @@ from src.listing.models import Listing, ListingMedia, Category
 from src.listing.storage import ImageStore
 from src.listing.schemas import ListingsOut
 from src.listing.mappers import to_summary
-from src.listing.exceptions import BadRequestError, ListingNotFoundError
+from src.listing.exceptions import BadRequestError, ListingNotFoundError, ConflictError
 
 async def create_listing(
         session: AsyncSession,
@@ -99,7 +99,7 @@ async def list_active(session: AsyncSession, store: ImageStore, limit: int, curs
         next_cursor=next_cursor,
     )
 
-async def get_active_listing(session: AsyncSession, listing_id: uuid.UUID) -> Listing:
+async def get_active_listing(session: AsyncSession, listing_id: uuid.UUID, ) -> Listing:
     listing = await session.scalar(
         select(Listing)
         .where(Listing.id == listing_id, Listing.status == "active")
@@ -108,3 +108,26 @@ async def get_active_listing(session: AsyncSession, listing_id: uuid.UUID) -> Li
     if listing is None:
         raise ListingNotFoundError()
     return listing
+
+async def mark_sold(session: AsyncSession, listing_id: uuid.UUID, seller_id: uuid.UUID) -> Listing:
+    stmt = (
+        select(Listing)
+        .where(Listing.id == listing_id, Listing.seller_id == seller_id)
+        .options(selectinload(Listing.media))
+        .execution_options(populate_existing=True)
+    )
+    listing = await session.scalar(stmt)
+
+    if listing is None:
+        raise ListingNotFoundError()
+    if listing.status == "sold":
+        return listing
+    if listing.status != "active":
+        raise ConflictError("Only active listings can be marked as sold")
+
+    listing.status = "sold"
+
+    await session.commit()
+
+    result = await session.execute(stmt)
+    return result.scalar_one()

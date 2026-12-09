@@ -15,7 +15,7 @@ from src.listing.images import normalize_image
 from src.listing.models import Listing
 from src.listing.mappers import to_details, to_owner, to_summary
 from src.listing.schemas import ListingsOut, ListingOut, ListingOwnerOut, ListingCreate, ListingSummaryOut
-from src.listing.services import create_listing, list_active, get_active_listing
+from src.listing.services import mark_sold, create_listing, list_active, get_active_listing
 from src.listing.storage import ImageStore
 from src.moderation.services import moderate_listing 
 
@@ -80,26 +80,12 @@ async def listing_summary(
 async def sold_listing(
     listing_id: uuid.UUID,
     session: AsyncSession = Depends(get_db),
-    user: CurrentUser = Depends(get_current_user)
-):
-    listing = await session.scalar(
-        select(Listing)
-        .where(Listing.id == listing_id, Listing.seller_id == user.id)
-    )
-    if listing is None:
-        raise ListingNotFoundError()
-
-    if listing.status == "sold":
-        return listing
-
-    if listing.status != "active":
-        raise ConflictError("Only active listings can be marked as sold")
+    store: ImageStore = Depends(get_image_store), 
+    user: CurrentUser = Depends(get_current_user),
+) -> ListingOwnerOut:
+    listing = await mark_sold(session, listing_id, user.id)
+    return to_owner(listing, store)
     
-    listing.status = "sold"
-
-    await session.commit()
-    await session.refresh(listing)
-    return listing
 
 # TBA: Delete
 # On Delete -> Trash (soft delete) -> N days then delete permanently

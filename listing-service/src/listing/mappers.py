@@ -2,8 +2,9 @@ from src.listing.models import Listing
 from src.listing.storage import ImageStore
 from src.listing.schemas import ListingMediaOut, ListingSummaryOut, ListingOut, ListingOwnerOut
 
-def _images(listing: Listing, store: ImageStore) -> list[ListingMediaOut]:
-    if listing.status != "active":
+def _images(listing: Listing, store: ImageStore, *, owner_view: bool = False) -> list[ListingMediaOut]:
+    allowed = {"active", "sold" if owner_view else "active"}
+    if listing.status not in allowed:
         return []
     return [
         ListingMediaOut(position=m.position, url=store.url(m.storage_key))
@@ -52,5 +53,5 @@ def to_owner(listing: Listing, store: ImageStore) -> ListingOwnerOut:
         reject_reason=listing.reject_reason,
         posted_at=listing.posted_at,
         created_at=listing.created_at,
-        images=_images(listing, store)
+        images=_images(listing, store, owner_view=True)
     )
