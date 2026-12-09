@@ -1,4 +1,4 @@
-from src.exceptions.base import ApplicationException, ConflictError, UnauthorizedError
+from src.exceptions.base import ApplicationException, ConflictError, UnauthorizedError, BadRequestError
 
 class UserAlreadyExistsError(ConflictError):
     code = "user_already_exists"
@@ -19,3 +19,7 @@ class TokenExpiredError(UnauthorizedError):
 class InvalidRefreshTokenError(UnauthorizedError):
     code = "invalid_refresh_token"
     message = "Invalid or expired refresh token"
+
+class InvalidPhoneTokenError(BadRequestError):
+    code = "invalid_phone_token"
+    message = "Invalid phone token"
