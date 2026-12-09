@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.listing.models import Listing, ListingMedia, Category
 from src.listing.storage import ImageStore
-from src.listing.schemas import ListingsOut
+from src.listing.schemas import ListingsOut, ListingUpdate
 from src.listing.mappers import to_summary
 from src.listing.exceptions import BadRequestError, ListingNotFoundError, ConflictError
 
@@ -131,3 +131,57 @@ async def mark_sold(session: AsyncSession, listing_id: uuid.UUID, seller_id: uui
 
     result = await session.execute(stmt)
     return result.scalar_one()
+
+async def edit_listing(session: AsyncSession, listing_id: uuid.UUID, seller_id: uuid.UUID, data: ListingUpdate) -> Listing:
+    stmt = (
+        select(Listing)
+        .where(Listing.id == listing_id, Listing.seller_id == seller_id)
+        .options(selectinload(Listing.media))
+        .with_for_update()
+    )
+
+    listing = await session.scalar(stmt)
+
+    if listing is None:
+        raise ListingNotFoundError()
+
+    if listing.status == "sold":
+        raise BadRequestError("You can't edit listings marked as sold")
+
+    if listing.status != "active":
+        raise BadRequestError("Only active listings can be edited")
+
+    category = await session.scalar(
+        select(Category)
+        .where(Category.slug == data.category,
+               Category.is_active.is_(True))
+               )
+
+    if category is None:
+        raise BadRequestError("Unknown Category")
+
+    listing.title = data.title
+    listing.description = data.description
+    listing.price = data.price
+    listing.category = data.category
+    listing.condition = data.condition
+
+    await session.commit()
+
+    result = await session.execute(stmt)
+    return result.scalar_one()
+
+async def remove_listing(session: AsyncSession, listing_id: uuid.UUID, seller_id: uuid.UUID) -> None:
+    listing = await session.scalar(
+        select(Listing)
+        .where(Listing.id == listing_id, Listing.seller_id == seller_id)
+        .with_for_update()
+    )
+    if listing is None or listing.status == "removed":
+        raise ListingNotFoundError()
+    if listing.status == "sold":
+        raise ConflictError("Sold listings can't be deleted")
+
+    listing.status = "removed"
+   
+    await session.commit()

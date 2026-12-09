@@ -73,3 +73,6 @@ class ListingOwnerOut(BaseModel):
 class ListingsOut(BaseModel):
     items: list[ListingSummaryOut]
     next_cursor: str | None
+
+class ListingUpdate(ListingCreate):
+    pass

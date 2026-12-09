@@ -1,7 +1,7 @@
 import uuid, asyncio
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, File, Form, UploadFile, Query, Depends
+from fastapi import APIRouter, BackgroundTasks, File, Form, UploadFile, Query, Depends, Response
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,8 +14,8 @@ from src.listing.dependencies import get_image_store, read_images, listing_form
 from src.listing.images import normalize_image
 from src.listing.models import Listing
 from src.listing.mappers import to_details, to_owner, to_summary
-from src.listing.schemas import ListingsOut, ListingOut, ListingOwnerOut, ListingCreate, ListingSummaryOut
-from src.listing.services import mark_sold, create_listing, list_active, get_active_listing
+from src.listing.schemas import ListingsOut, ListingOut, ListingOwnerOut, ListingCreate, ListingSummaryOut, ListingUpdate
+from src.listing.services import mark_sold, create_listing, list_active, get_active_listing, edit_listing, remove_listing
 from src.listing.storage import ImageStore
 from src.moderation.services import moderate_listing 
 
@@ -85,7 +85,27 @@ async def sold_listing(
 ) -> ListingOwnerOut:
     listing = await mark_sold(session, listing_id, user.id)
     return to_owner(listing, store)
-    
 
-# TBA: Delete
-# On Delete -> Trash (soft delete) -> N days then delete permanently
+
+@router.put("/{listing_id}", response_model=ListingOwnerOut, status_code=202)
+async def edit_listing_route(
+    listing_id: uuid.UUID,
+    data: ListingUpdate,
+    background: BackgroundTasks,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    store: Annotated[ImageStore, Depends(get_image_store)],
+    user: Annotated[CurrentUser, Depends(require_verified)],
+):
+    listing = await edit_listing(session, listing_id, user.id, data)
+    background.add_task(moderate_listing, listing.id)
+    return to_owner(listing, store)
+
+@router.delete("/{listing_id}", status_code=204, response_class=Response)
+async def delete_listing_route(
+    listing_id: uuid.UUID,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    await remove_listing(session, listing_id, user.id)
+# DELETE INCOMPLETE
+# On Delete -> Trash (soft delete) -> N days then delete permanently 
